@@ -64,7 +64,8 @@ public final class RevisionEnds {
 		RemovalEnds.@Nullable RemovalEnd e, BiConsumer<String, String> say) {
 		var done = Undo.completeNow(s.id(), entry, new Growths.Ref(town.id(), rv.rid()), Map.of());
 		if (done != Undo.Completion.LOGGED_NOW) return done;
-		Steward.LOGGER.info("{}: growth {} finished by itself: its removal logged", s.id(), Growths.tag(town.id(), rv.rid()));
+		// (the e2e's restart mid-undo judge reads this line: one per growth, whichever path logged it)
+		Steward.LOGGER.info("{}: growth {} finished by itself ({}): its removal logged", s.id(), Growths.tag(town.id(), rv.rid()), e == null ? "the sweep" : "its event");
 		MaterialRequests.forgetIfBuilt(town.id());
 		say.accept(s.id(), "Undone: \"" + entry.text() + "\" finished by itself, the land restored.");
 		String line = refundLine(s.owner(), town.groupId(), rv.stages(), e, (kind, id) -> {

@@ -2464,6 +2464,9 @@ public final class SettlementRunner {
 		}
 	}
 
+	/** (T4R-RETRY) Set by a waiting cancel's own release just before it asks again: its count is kept (the player's cancel starts it again). */
+	private boolean cancelRetrying;
+
 	/** (T4R-RETRY) The key of this runner's cancel waiting behind a busy take-up of {@code region} ({@link BusyRetries}). */
 	String cancelRetryKey(String region) {
 		return "cancel:" + (settlement == null ? DEV_ID : settlement.id()) + ":" + region;
@@ -4417,9 +4420,9 @@ public final class SettlementRunner {
 		adoptVillage(id);
 	}
 
-	/** (T4R-RETRY) The key of this build's realise waiting behind a busy removal ({@link BusyRetries}): one build per settlement. */
+	/** (T4R-RETRY) The key of this build's realise waiting behind a busy removal ({@link BusyRetries}): per build (GPT P2: never a later build's count). */
 	String placeRetryKey() {
-		return "place:" + (settlement == null ? DEV_ID : settlement.id());
+		return "place:" + (settlement == null ? DEV_ID : settlement.id()) + ":" + buildId;
 	}
 
 	/**
@@ -4435,9 +4438,10 @@ public final class SettlementRunner {
 		Steward.LOGGER.info("{}: the realise was refused as busy: {}", settlement.id(), message(err));
 		String blocker = RemovalStops.blocker(server, h, settlement.owner());
 		// realiseVillage itself does nothing while a realise is in flight or the region is known (a resume's, or the player's)
-		var step = BusyRetries.wait(placeRetryKey(), h, () -> {
-			if (!alive() || state == null) return;
-			if (state.phase() != Pipeline.Phase.PLACING && state.phase() != Pipeline.Phase.READY_TO_PLACE) return;
+		String key = placeRetryKey();
+		var step = BusyRetries.wait(key, h, () -> {
+			// the build ended or moved on (cancelled, replaced): its wait is over, and its count with it
+			if (!alive() || state == null || state.phase() != Pipeline.Phase.PLACING && state.phase() != Pipeline.Phase.READY_TO_PLACE) { BusyRetries.forget(key); return; }
 			realiseVillage();
 		}, true);
 		if (step.first()) say(RemovalStops.placeWaits(h, blocker));
@@ -5026,9 +5030,11 @@ public final class SettlementRunner {
 		}
 		if (entry.isEmpty()) {
 			// nothing of it shows in the world: its record is removed (a tombstone, or no region, is gone already)
-			// (T4R-RETRY) this ask takes over any wait of the cancel: an older timer or event finds it gone and does nothing
+			// (T4R-RETRY) the player's cancel takes over any wait of the cancel (an older timer or event finds it gone and does nothing) and counts
+			// from the start; the wait's own release keeps its count (GPT P1: else the bound is never reached)
 			String retryKey = cancelRetryKey(id);
-			BusyRetries.forget(retryKey);
+			if (!cancelRetrying) BusyRetries.forget(retryKey);
+			cancelRetrying = false;
 			Undo.asking(server, () -> regions.remove(id, new RemoveOptions(false, settlement.owner()))).whenComplete((r, err) -> ArchitectAccess.onServer(server, () -> {
 				if (!alive() || worldStopped(err)) return;
 				// (T4S-PRE) decided and held: it finishes by itself; the cancel waits for REMOVED (never ends on an absent record or a guess)
@@ -5046,7 +5052,9 @@ public final class SettlementRunner {
 					var h = siteBusy(err);
 					String blocker = RemovalStops.blocker(server, h, settlement.owner());
 					var step = BusyRetries.wait(retryKey, h, () -> {
-						if (alive() && state != null && state.phase() == Pipeline.Phase.CANCELLING && id.equals(vRegionId)) cancelVillage();
+						if (!alive() || state == null || state.phase() != Pipeline.Phase.CANCELLING || !id.equals(vRegionId)) { BusyRetries.forget(retryKey); return; }
+						cancelRetrying = true;
+						cancelVillage();
 					}, true);
 					if (step.first()) say(RemovalStops.cancelWaits(h, blocker));
 					else if (step.gaveUp()) say(RemovalStops.cancelBusy(settlement.id(), h, blocker));

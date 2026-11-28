@@ -298,6 +298,94 @@ class T4RRetryTest {
 	}
 
 	@Test
+	void aRetryOfAnUndoAlreadyPartAsksAndLogsOnlyWhatStillStands() throws IOException {
+		// (GPT P2) a project part undone before (its group tag dropped from the newest undoable), then a busy stop after one more site: the retry
+		// never asks for or logs again a site an earlier removal names
+		a.features = T4;
+		a.loadHealthy = true;
+		String id = nextId();
+		Settlement s = project(id, "grp_p1", "p1", "p2", "p3", "p4");
+		a.siteAnswers.put("p3", Answer.BLOCKED);
+		chain(s);
+		assertEquals(List.of("p4"), now(id).log().stream().filter(x -> x.kind() == Kind.PROJECT_REMOVED).findFirst().orElseThrow().siteIds());
+		a.siteAnswers.put("p3", Answer.APPLY);
+		a.siteAnswers.put("p2", Answer.BUSY);
+		said.clear();
+		var head = now(id).lastUndoable().orElseThrow();
+		assertNull(head.siteGroup(), "a partial project's newest undoable has no tag");
+		Undo.mark(id, true);
+		Undo.chainUndo(null, ArchitectAccess.api().sites(null), now(id), head, List.of("p3", "p2", "p1"), false, Map.of(), new RemoveOptions(false, s.owner()), said::add);
+		assertTrue(String.join("\n", said).startsWith("Undo waits after 1 of 3 sites"), String.valueOf(said));
+		a.siteAnswers.remove("p2");
+		BusyRetries.removalFinished(finished("group", "grp_other", null));
+		Map<String, Long> named = new TreeMap<>();
+		now(id).log().stream().filter(x -> x.kind() == Kind.PROJECT_REMOVED).forEach(x -> x.siteIds().forEach(sid -> named.merge(sid, 1L, Long::sum)));
+		assertEquals(Map.of("p1", 1L, "p2", 1L, "p3", 1L, "p4", 1L), named, "each site logged removed once: " + later);
+		assertEquals(2, a.count("sites.remove p3"), "blocked once, taken once; never asked by the retry");
+		assertEquals(1, a.count("sites.remove p4"));
+		conserved(8);
+	}
+
+	@Test
+	void thePlayersOwnUndoDropsAPendingRetry() throws IOException {
+		a.features = T4;
+		a.loadHealthy = true;
+		String id = nextId();
+		Settlement s = project(id, "grp_pl", "q1", "q2");
+		a.siteAnswers.put("q2", Answer.BUSY);
+		chain(s);
+		assertTrue(BusyRetries.waiting(Undo.retryKey(id)));
+		try {
+			Undo.lastProject(null, now(id), said::add);
+		} catch (NullPointerException e) {
+			// the steward's walk out of the box needs a server; the drop comes before it
+		}
+		Undo.mark(id, false);
+		assertFalse(BusyRetries.waiting(Undo.retryKey(id)), "the player's ask is the undo now");
+		assertEquals(0, BusyRetries.tries(Undo.retryKey(id)), "and counts from the start");
+		a.siteAnswers.remove("q2");
+		assertFalse(BusyRetries.removalFinished(finished("group", "grp_other", null)), "the old wait runs nothing");
+		assertEquals(1, a.count("sites.remove q2"));
+	}
+
+	/** A Supplied town with one standing growth (rid 1) of site {@code g1}: its take-up's answer is said even when nothing came back. */
+	private Settlement suppliedGrowth(String id, String region, int x) throws IOException {
+		Settlement s = Settlement.founded(id, "Hel", new Claim(OW, x, x, 64, -64, 320), Permission.PROPOSALS, Difficulty.SUPPLIED, 1L)
+			.withLog(Settlement.LogEntry.of(2L, Kind.PROJECT_PLACED, "Placed the village", List.of(new Settlement.SiteChange("t1", "hall", 0, 1)),
+				"region:" + region, Settlement.Outcome.DONE))
+			.withLog(Settlement.LogEntry.of(3L, Kind.PROJECT_PLACED, "Placed 1 building", List.of(new Settlement.SiteChange("g1", "house", 0, 1)),
+				Growths.tag(region, 1), Settlement.Outcome.DONE));
+		a.region(region, s.owner()).rev(1, 1, "PLACED", "g1");
+		a.site("t1", s.owner(), region);
+		a.site("g1", s.owner(), region);
+		return put(s);
+	}
+
+	@Test
+	void aGrowthsAnswerSaysItsRefundOnlyAfterACompletionItAppended() throws IOException {
+		// control: nothing logged meanwhile, its answer's line is said
+		String id0 = nextId();
+		Settlement s0 = suppliedGrowth(id0, "rg_q0", 3000);
+		var done0 = new java.util.concurrent.atomic.AtomicReference<Boolean>();
+		Undo.growth(null, s0, placing(s0), new Growths.Ref("rg_q0", 1), Map.of(), said::add, done0::set);
+		assertEquals(Boolean.TRUE, done0.get(), String.valueOf(said));
+		assertTrue(said.contains(Growths.NOTHING_BACK), String.valueOf(said));
+		said.clear();
+		// its completion appended by another path (the revision's event) while its answer was on the way: that path said its words, this one never again
+		String id = nextId();
+		Settlement s = suppliedGrowth(id, "rg_q1", 5000);
+		a.undoAnswer = Answer.HOLD;
+		var done = new java.util.concurrent.atomic.AtomicReference<Boolean>();
+		Undo.growth(null, s, placing(s), new Growths.Ref("rg_q1", 1), Map.of(), said::add, done::set);
+		assertEquals(Undo.Completion.LOGGED_NOW, Undo.completeNow(id, placing(s), new Growths.Ref("rg_q1", 1), Map.of()));
+		a.complete();
+		assertEquals(Boolean.TRUE, done.get(), String.valueOf(said));
+		assertFalse(said.contains(Growths.NOTHING_BACK), "said twice: " + said);
+		assertTrue(said.stream().anyMatch(l -> l.startsWith("Undone:")), String.valueOf(said));
+		assertEquals(1, count(now(id), Kind.PROJECT_REMOVED), "logged once");
+	}
+
+	@Test
 	void aRetryWhoseIntentCanNotBeSavedAsksArchitectNothing() throws IOException {
 		a.features = T4;
 		a.loadHealthy = true;

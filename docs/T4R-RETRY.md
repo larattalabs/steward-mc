@@ -1,4 +1,4 @@
-# T4R-RETRY: busy calls ask again by themselves (WIP, stopped 2026-11-23 for the night)
+# T4R-RETRY: busy calls ask again by themselves (WIP: waiting for t4r-pin's fix round, then the in-game runs)
 
 Strict tier. Branch `t4r-retry`, cut from batch-100 (main plus the Architect 0.91.0 pin). The work is in commit 4b11e1d0.
 
@@ -36,10 +36,23 @@ Strict tier. Branch `t4r-retry`, cut from batch-100 (main plus the Architect 0.9
   - **P2:** the placement key was per settlement and not cleaned up when the build ended. A later build could inherit the count.
   - **P2:** a retry of a project that was already partly undone reused the captured entry's sites. `removedSince` can't match a tagless entry, so a site could be logged removed twice.
 
+## Fix round 1 (2026-11-28; code and units only, by the manager's word)
+- **The fixes:**
+  - **P1:** a cancel's own retry keeps its count. Only the player's cancel starts the count again, so the bound is reached, said once, and then
+    only the blocker's end is waited for.
+  - **P2:** the placement wait is keyed per build (`place:<settlement>:<buildId>`), and is forgotten when the build ends.
+  - **P2:** a retried undo takes the fresh head's sites. What an earlier removal names is never asked for or logged again.
+- **New rows** for the two guards that had none:
+  - the player's undo drops a pending retry;
+  - `Undo.growth` says its refund only after a completion it appended, with a Supplied-town control row.
+  - Red-again (`logs/redagain.log`, "fix round 1"): all 6 red.
+- **The e2e `restart mid-undo reconcile` FAIL** came from this slice. The sweep's old log line ("taken up by Architect after a restart") is
+  gone, because the sweep and the revision event now share `RevisionEnds.finish`. The judge doesn't accept any line in its place: it requires
+  exactly one "growth <tag> finished by itself (the sweep|its event): its removal logged" line for that growth.
+- **Checks:** Java 1034/1034 and `./gradlew build` pass; npm 332/332. Nothing was run in game.
+
 ## Left (in this order)
-1. Apply the prepared fix round, which is not applied yet:
-   - `logs/patch/fix1.py`: the cancel keeps its count on its own releases; the place key is per build and forgotten when the build ends; the retry uses the fresh head's sites.
-   - `logs/patch/fix1tests.py`: a cancel kept busy past the bound, the per-build count, and a partly undone project.
-   - Then run the scoped units and red-again for the three, then the final GPT pass (rule 4).
-2. Merge t4r-pin's fix round when the manager names the commit. Then run the full build, npm, and the e2e (`--only` the failing flows first, at most 3 full runs).
+1. Merge t4r-pin's fix round when the manager names the commit.
+2. Rerun `--only supplied-growth`, then the strict flows on 2 clients (at most 3 full runs). Then the final GPT pass (rule 4) over the fix
+   round.
 3. gitleaks, push, report. Self-retry has no in-game row: `dev.removal.pause` could hold a removal for one.

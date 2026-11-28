@@ -469,14 +469,16 @@ public final class Undo {
 			say.accept(RETRY_NEWER + " (/steward undo " + settlementId + ").");
 			return;
 		}
-		List<String> ids = new ArrayList<>(placed.siteIds());
+		// (GPT P2) the entry as it stands now: only the sites no removal names yet (what the first ask took down is never asked or logged again)
+		var entry = head.get();
+		List<String> ids = new ArrayList<>(entry.siteIds());
 		var sites = ArchitectAccess.api().sites(server);
 		java.util.Map<String, Integer> now = new java.util.HashMap<>();
 		for (String id : ids) sites.get(id).ifPresent(v -> now.put(id, v.version()));
 		java.util.Collections.reverse(ids);
-		Steward.LOGGER.info("{}: the undo of \"{}\" that waited is asked again", settlementId, placed.text());
+		Steward.LOGGER.info("{}: the undo of \"{}\" that waited is asked again", settlementId, entry.text());
 		UNDOING.add(settlementId);
-		chainUndo(server, sites, s, placed, ids, placed.kind() == Settlement.Kind.BUILD_ADOPTED, now, new RemoveOptions(false, s.owner()), say);
+		chainUndo(server, sites, s, entry, ids, entry.kind() == Settlement.Kind.BUILD_ADOPTED, now, new RemoveOptions(false, s.owner()), say);
 	}
 
 	/** (T4R-RETRY) Said when a waiting undo isn't carried on because something newer was placed since. */

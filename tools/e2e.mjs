@@ -5755,9 +5755,12 @@ async function suppliedGrowthFlow(mode = null) {
         else if (!done) fail(lbl, `no completion 10 min after the restart; ${chatTail(0)}`);
         else {
           await judge(lbl, g.tag, g.spStart, spB, g.siteIds, 0);
-          const reconciled = /was taken up by Architect after a restart: its removal logged/.test(logSince(0));
-          if (reconciled) ok(`${lbl} reconcile`, 'the growth sweep logged the removal Architect finished after the restart');
-          else fail(`${lbl} reconcile`, 'no reconcile line (logged by another path?)');
+          // (T4R-RETRY) the growth sweep and the revision's REMOVAL_FINISHED share one path (RevisionEnds.finish, whose words follow this line):
+          // exactly one such line for this growth, whichever path logged it (the steward's voice reaches no log the e2e reads)
+          const esc = g.tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const logged = (logSince(0).match(new RegExp(`growth ${esc} finished by itself \\((the sweep|its event)\\): its removal logged`, 'g')) ?? []).length;
+          if (logged === 1) ok(`${lbl} reconcile`, 'the removal Architect finished after the restart was logged once');
+          else fail(`${lbl} reconcile`, `logged ${logged} time(s) (must be once)`);
         }
         await clearUp(g.tag);
       }

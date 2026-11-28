@@ -1519,6 +1519,37 @@ class ComposedPlacingCrashTest {
 	}
 
 	@Test
+	void aBusyRealisesCountIsThisBuildsOnly() throws IOException {
+		// (GPT P2) keyed per build: a cancelled build's count never reaches a later build, and its release forgets it
+		List<Runnable> timers = new ArrayList<>();
+		BusyRetries.clear();
+		BusyRetries.later = (ms, run) -> timers.add(run);
+		BusyRetries.onServer = run -> a.serverQueue.add(run);
+		try {
+			runner(BOUNDED);
+			a.quote = exact();
+			a.realiseFailure = BUSY_PLACE;
+			place();
+			String key = r.placeRetryKey();
+			assertTrue(key.endsWith(":" + saved.buildId()), key);
+			assertEquals(1, BusyRetries.tries(key));
+			// the player cancels the build
+			call("feed", new Class<?>[] { Pipeline.Event.class }, new Pipeline.Cancel());
+			drain();
+			assertNotEquals(Pipeline.Phase.PLACING, phase());
+			assertNotEquals(Pipeline.Phase.READY_TO_PLACE, phase());
+			timers.forEach(Runnable::run);
+			drain();
+			assertEquals(0, BusyRetries.tries(key), "the ended build's wait and count are gone");
+			assertEquals(1, a.approved.size());
+		} finally {
+			BusyRetries.clear();
+			BusyRetries.later = BusyRetries.DELAYED;
+			BusyRetries.onServer = BusyRetries.ON_SERVER;
+		}
+	}
+
+	@Test
 	void aBusyRealiseWaitingAcrossACrashIsNeverRealisedByTheOldSessionsWait() throws IOException {
 		List<Runnable> timers = new ArrayList<>();
 		BusyRetries.clear();
@@ -1582,6 +1613,45 @@ class ComposedPlacingCrashTest {
 			timers.forEach(Runnable::run);
 			drain();
 			assertEquals(2, a.count("regions.remove rg_c"));
+			conserved();
+		} finally {
+			BusyRetries.clear();
+			BusyRetries.later = BusyRetries.DELAYED;
+			BusyRetries.onServer = BusyRetries.ON_SERVER;
+		}
+	}
+
+	@Test
+	void aCancelStillRefusedAsBusyIsAskedABoundedNumberOfTimesThenSaidOnce() throws IOException {
+		// (GPT P1) the wait's own releases keep its count: the bound is reached, said once, and only the blocker's end is waited for
+		List<Runnable> timers = new ArrayList<>();
+		BusyRetries.clear();
+		BusyRetries.later = (ms, run) -> timers.add(run);
+		BusyRetries.onServer = run -> a.serverQueue.add(run);
+		try {
+			runner(BOUNDED);
+			a.region("rg_c", saved.settlement().owner());
+			set("vRegionId", "rg_c");
+			a.removeAnswer = FakeArchitect.Answer.BUSY;
+			a.busy = new dev.larattalabs.architect.api.Busy(dev.larattalabs.architect.api.Busy.Kind.REMOVAL_IN_PROGRESS, "rg_blocker", "region", null);
+			try (LogCapture log = LogCapture.open()) {
+				call("feed", new Class<?>[] { Pipeline.Event.class }, new Pipeline.Cancel());
+				drain();
+				for (int i = 0; i < 50 && !timers.isEmpty(); i++) {
+					timers.remove(0).run();
+					drain();
+				}
+				assertTrue(timers.isEmpty(), "no timer past the bound");
+				assertEquals(BusyRetries.MAX_TRIES + 1, a.count("regions.remove rg_c"), "asked once, then once per timed release");
+				assertEquals(1, log.lines.stream().filter(l -> l.startsWith("settlement: ") && l.contains("The cancel carries on by itself")).count(), String.valueOf(log.lines));
+				assertEquals(1, log.lines.stream().filter(l -> l.startsWith("settlement: ") && l.contains("Run /steward cancel")).count(), "said once past the bound");
+			}
+			assertEquals(Pipeline.Phase.CANCELLING, phase());
+			assertTrue(BusyRetries.waiting(r.cancelRetryKey("rg_c")), "kept for the blocker's end");
+			a.removeAnswer = FakeArchitect.Answer.APPLY;
+			assertTrue(BusyRetries.removalFinished(regionDone("rg_blocker")));
+			drain();
+			assertEquals(Pipeline.Phase.CANCELLED, phase());
 			conserved();
 		} finally {
 			BusyRetries.clear();
