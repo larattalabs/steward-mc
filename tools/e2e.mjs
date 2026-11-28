@@ -24,7 +24,7 @@ import { orderUnits, simulateQueue, unitQueue, unitBoundS, laneSession, queueFai
 import { pickFlows, groupFlows, codeBlocks, closureOf, fixtureRefs, hashPaths, hashText, hashLib, skipDecision, applySkips, isStrict, mergeFlowSeconds, tierSkips, fastPick, fastNames, LANE_OVERHEAD_S, blocksWithLibs, touchedByFiles } from './lib/e2e-flows.mjs';
 import { useRamTmp, ramSidecarData, RAM_TMP, reapSidecar, copyEvidence } from './lib/ram-tmp.mjs';
 import { sweepStale, cleanupOwned, cleanupOwnedSettled, keptBounds } from './lib/tmp-owner.mjs';
-import { t4Gate, afterDecision, heldWords } from './lib/t4-rows.mjs';
+import { t4Gate, afterDecision, heldWords, saidLines } from './lib/t4-rows.mjs';
 import { checkCommand, saveBarrier } from './lib/save-barrier.mjs';
 import { judgeSort } from './lib/hall-sort.mjs';
 import { overflowGrew } from './lib/overflow.mjs';
@@ -5686,7 +5686,7 @@ async function suppliedGrowthFlow(mode = null) {
       await read();
       const dec = afterDecision(states);
       if (dec.ok) ok(`${lbl} T4 alias after the decision`, dec.why); else fail(`${lbl} T4 alias after the decision`, dec.why);
-      const words = heldWords(logSince(relaunchAt), expect);
+      const words = heldWords(logSince(relaunchAt), expect, id);
       if (words.ok) ok(`${lbl} T4 words`, words.why); else fail(`${lbl} T4 words`, words.why);
       return done;
     };
@@ -5795,7 +5795,8 @@ async function suppliedGrowthFlow(mode = null) {
         const said = await waitLog(from, /The town's change is being taken up: [^\n]*/, 120_000);
         const busy = await devModule({ op: 'undoBusy', id });
         const st = ((await view()).revisions ?? []).find((x) => x.rid === rid)?.state;
-        const saidN = logSince(from).split('\n').filter((l) => l.includes('[CHAT]') && /The town's change is being taken up/.test(l)).length;
+        // (T4R-PIN fix round) what Steward said (its [said <id>] lines and chat), never a diagnostic line
+        const saidN = saidLines(logSince(from), id).filter((l) => /The town's change is being taken up/.test(l)).length;
         const atBound = paused && bound?.ms === 20_000 && said && busy && busy.undoing === false && busy.busy === false && st === 'UNDOING' && heldNote() && !completion(g.tag) && saidN === 1;
         if (atBound) ok(`${lbl} at the bound`, `${said[0].slice(0, 120)}; said once; held note saved; not busy; revision ${st}; nothing logged yet`);
         else fail(`${lbl} at the bound`, `paused ${paused}; bound ${JSON.stringify(bound)}; said ${said ? `${saidN}x` : 'nothing'}; busy ${JSON.stringify(busy)}; revision ${st}; note ${!!heldNote()}; logged ${!!completion(g.tag)}; ${chatTail(from)}`);
@@ -5821,8 +5822,8 @@ async function suppliedGrowthFlow(mode = null) {
           if (!done) fail(lbl, `no completion 10 min after the pause was lifted; ${chatTail(relaunchAt)}`);
           else {
             await judge(lbl, g.tag, g.spStart, spB, g.siteIds, relaunchAt);
-            const words = heldWords(logSince(relaunchAt), [/Undone: "[^"]*" finished by itself/]);
-            const finishedN = logSince(relaunchAt).split('\n').filter((l) => l.includes('[CHAT]') && /finished by itself/.test(l)).length;
+            const words = heldWords(logSince(relaunchAt), [/Undone: "[^"]*" finished by itself/], id);
+            const finishedN = saidLines(logSince(relaunchAt), id).filter((l) => /finished by itself/.test(l)).length;
             if (words.ok && finishedN === 1) ok(`${lbl} words`, `${words.why}; said once`);
             else fail(`${lbl} words`, `${words.why}; "finished by itself" said ${finishedN}x`);
           }

@@ -48,10 +48,26 @@ export function afterDecision(states) {
  * `expect` the Steward lines that operation must say there (each a RegExp over the chat lines): a window without them is no proof and FAILs, so an
  * unrelated chat line (`Saved the game`) never passes it.
  */
-export function heldWords(text, expect = []) {
-  // (T4R-PIN) only what was said to the player (the client log's chat lines): Architect's and Steward's own log lines name txns (`Txn event:
+/**
+ * (T4R-PIN fix round) What Steward said, from a game log: chat lines (`[CHAT] <text>`) and Steward's said lines (`[said <settlement>] <text>`:
+ * StewardVoice's bubbles and a command's answers, which a dev bridge's command never shows in chat). Architect's and Steward's own diagnostic lines
+ * (`Txn event: tx-9 ...`, `set_1: the undo ... held(decided) tx-9`) are never said. `id`: only that settlement's said lines (chat has no id). -> [text].
+ */
+export function saidLines(text, id = null) {
+  const out = [];
+  for (const l of String(text ?? '').split('\n')) {
+    const c = l.indexOf('[CHAT] ');
+    if (c >= 0) { out.push(l.slice(c + 7)); continue; }
+    const m = /\[said ([^\]\s]+)\] (.*)$/.exec(l);
+    if (m && (id == null || m[1] === id)) out.push(m[2]);
+  }
+  return out;
+}
+
+export function heldWords(text, expect = [], id = null) {
+  // (T4R-PIN) only what was said to the player (chat, or Steward's said lines): Architect's and Steward's own log lines name txns (`Txn event:
   // tx-9 ...`) and are never said
-  const said = String(text ?? '').split('\n').filter((l) => l.includes('[CHAT]'));
+  const said = saidLines(text, id);
   // (GPT P2-7) nothing said at all is no proof: the client's chat wasn't captured
   if (!said.length) return { ok: false, why: 'no chat lines captured after the decision: nothing to judge' };
   const t = said.join('\n');

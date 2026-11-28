@@ -585,7 +585,8 @@ public final class StewardCommands {
 				String uid = StringArgumentType.getString(ctx, "id");
 				// (slice A2L) a growth's take-up answers after the command returns (its refund line): logged as the runner's lines are, as well as said
 				return answer(src, Actions.undo(src.getPlayerOrException(), uid, line -> {
-					Steward.LOGGER.info("{}: {}", uid, line);
+					// (T4R-PIN fix round) logged in the said form (StewardVoice.said): the e2e reads it, as a dev bridge's command answer never reaches chat
+					Steward.LOGGER.info("{}", dev.larattalabs.steward.service.StewardVoice.said(uid, line));
 					src.sendSuccess(() -> Component.literal(line), false);
 				}));
 			})))

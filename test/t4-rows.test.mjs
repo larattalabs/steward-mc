@@ -1,7 +1,7 @@
 // tools/lib/t4-rows.mjs: the T4 kill-point alias rows' gate and judges (T4S-PRE). On 0.83.0 (no removal_finished) every row is skipped, never red.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { t4Gate, T4_FEATURE, KILL_ALIASES, FKC0_HOOK, afterDecision, heldWords, reUndoAnswer, custodyAtHalt, custodyClear, fkc0Abort } from '../tools/lib/t4-rows.mjs';
+import { t4Gate, T4_FEATURE, KILL_ALIASES, FKC0_HOOK, afterDecision, heldWords, reUndoAnswer, custodyAtHalt, custodyClear, fkc0Abort, saidLines } from '../tools/lib/t4-rows.mjs';
 
 const total = (m) => Object.values(m).reduce((a, b) => a + b, 0);
 
@@ -68,6 +68,21 @@ test('the words are what was said in chat, never Architect\'s or Steward\'s own 
   assert.equal(heldWords('', want).ok, false);
   assert.equal(heldWords(log.split('\n').slice(0, 2).join('\n'), want).ok, false);
   assert.equal(heldWords('[15:29:57] [Server thread/INFO] (steward_mc) Undone: x', want).ok, false);
+});
+
+test('(T4R-PIN fix round) said lines: chat and Steward\'s [said <id>] lines, never a diagnostic line; scoped to the settlement', () => {
+  const log = ['[23:24:55] [Server thread/INFO] (steward) undo growth revision:rg1:7 of x is decided and held: no answer from Architect in 20000 ms',
+    "[23:24:55] [Server thread/INFO] (steward) [said set_2] The town's change is being taken up: it finishes by itself. Nothing more to do.",
+    '[23:25:19] [Server thread/INFO] (steward) [said set_9] Undone: "Other" finished by itself, the land restored.',
+    '[23:25:19] [Server thread/INFO] (steward) set_2: the undo of group g5 is decided and held: held(decided) tx-9',
+    chat('Cancelled S.')].join('\n');
+  assert.deepEqual(saidLines(log, 'set_2'), ["The town's change is being taken up: it finishes by itself. Nothing more to do.", 'Cancelled S.']);
+  assert.equal(saidLines(log).length, 3);
+  // a diagnostic line naming a txn is never read as said (no false stop); another settlement's line never satisfies this one's expectation
+  assert.equal(heldWords(log, [/being taken up/], 'set_2').ok, true);
+  assert.equal(heldWords(log, [/finished by itself, the land/], 'set_2').ok, false);
+  assert.equal(heldWords(log, [/finished by itself, the land/]).ok, true);
+  assert.equal(heldWords(`${log}\n[x] (steward) [said set_2] Undo stopped: y`, [/being taken up/], 'set_2').ok, false);
 });
 
 test('the unchanged re-undo: NOT_ALLOWED as today, or the replayed answer on a txn removal', () => {
