@@ -359,6 +359,9 @@ public final class VillageSweep {
 	static java.util.function.@org.jspecify.annotations.Nullable BiConsumer<String, String> testVoice;
 
 	private static void say(@org.jspecify.annotations.Nullable MinecraftServer server, String id, String line) {
+		// (T4R-PIN fix round) logged once in the said form (a bubble alone leaves no record a check can read); most voice lines are logged by their
+		// callers already, so StewardVoice itself never logs (that counted "is built" twice)
+		Steward.LOGGER.info("{}", StewardVoice.said(id, line));
 		var t = testVoice;
 		if (t != null) t.accept(id, line);
 		else if (server != null) StewardVoice.say(server, id, line);

@@ -23,8 +23,6 @@ public final class StewardVoice {
 	public static void say(MinecraftServer server, String settlementId, String text) {
 		if (settlementId == null || settlementId.isEmpty() || text == null || text.isBlank()) return;
 		String t = text.length() > MAX ? text.substring(0, MAX) : text;
-		// (T4R-PIN fix round) every line the steward says is logged once with its own marker, so a check reads what was said, never a diagnostic line
-		dev.larattalabs.steward.Steward.LOGGER.info("{}", said(settlementId, text));
 		var msg = new StewardNet.StewardSay(settlementId, t);
 		server.getPlayerList().getPlayers().forEach(p -> ServerPlayNetworking.send(p, msg));
 		// it turns to whoever is near and talks
