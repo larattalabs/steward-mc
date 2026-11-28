@@ -193,3 +193,17 @@ every 60 s, 10 times, then said once (`SettlementRunner.heldStep`). The undo hel
   rerun `--only supplied-growth` (failing flows only) and the rest of the run.
 - Hall tool: `sort-crash --version 2` and the survival step (FKC0, FKC1).
 - The final GPT pass (rule 4), then gitleaks.
+
+### Resumed (2026-11-28): the Left items
+- **The 3 red word checks.** The theory held: `/steward undo` answers through the dev bridge's captured command source (never chat), and
+  the growth sweep's line is a `StewardVoice` bubble only (no chat, no log).
+  - The undo command's consumer and the sweep's own line are now logged once as `[said <id>] <text>`. `saidLines`/`heldWords(text,
+    expect, id)` read those lines and chat, never diagnostics.
+  - `StewardVoice` itself doesn't log: a first try did, and that doubled "is built", which callers log already (the `restart while
+    building` row caught it).
+  - `stub --clients 2 --ports 9130,9132 --only supplied-growth`: **30/30**, the held-undo row and both restart word rows included.
+- **Hall tool** (`_work/steward-t4r-pin-hall` at b6e13481):
+  - `sort-crash --version 2`: 69 ok, 0 FAIL. FKC1 found custody on disk (164 in the saved ledger). FKC0: the hook's abort, containers as
+    before (180 items), no custody.
+  - `survival --version 2`: 26 ok.
+- **Units:** Java 1007/1007, npm 335/335.
