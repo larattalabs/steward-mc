@@ -48,6 +48,7 @@ class HeldRemovalTest {
 		bounds.clear();
 		Undo.boundLater = (ms, r) -> bounds.add(r);
 		VillageSweep.testVoice = (sid, line) -> said.add(line);
+		VillageSweep.REASKED.clear();
 	}
 
 	/** (T4R-PIN fix round) The answer bounds Undo.asking armed, run when a test says the time is up. */
@@ -257,6 +258,105 @@ class HeldRemovalTest {
 		assertEquals(5, a.ledger.returned, "refunded once");
 		assertEquals(a.ledger.paid, a.ledger.returned, "conservation: what was drawn came back, once");
 		assertEquals(stock0 + 5, a.ledger.stock.get("minecraft:oak_planks"));
+	}
+
+	/** The newest note under {@code tag}'s text, or null. */
+	private String newestNote(String id, String tag) {
+		var log = now(id).log();
+		for (int i = log.size() - 1; i >= 0; i--) if (log.get(i).kind() == Kind.NOTE && tag.equals(log.get(i).siteGroup())) return log.get(i).text();
+		return null;
+	}
+
+	/**
+	 * (T4R-PIN second round, the final review's P1) After the bound, Architect's late answer stops (a later stage refused: UNDOING with a wait). The stop
+	 * is said once in the steward's words and the held note closed; the growth sweep then re-asks it (joining Architect's operation): taken up once,
+	 * refunded once, said once. Red before the fix: the late answer was dropped, the note stayed open, the town waited for good.
+	 */
+	@Test
+	void aLateStopAfterTheBoundIsSaidOnceClosesTheNoteAndTheSweepReAsksItOnce() throws IOException {
+		String id = nextId();
+		Settlement s = town(id, "rg_ha");
+		paid();
+		a.undoAnswer = Answer.HELD_DECIDED;
+		a.heldStops = true;
+		var ref = new Growths.Ref("rg_ha", 1);
+		String tag = Undo.growthHeldTag(ref);
+		Undo.growth(null, s, placing(s), ref, Map.of(), said::add, ok -> { }, () -> { });
+		boundPasses();
+		assertTrue(Undo.heldOpen(now(id), tag));
+		a.complete();
+		String all = String.join("\n", said);
+		assertEquals(1, saidCount("part way taken up and waits"), all);
+		assertFalse(all.contains("SENTINEL") || all.contains("chest of the player") || all.contains("tx-"), "never Architect's text: " + all);
+		assertFalse(Undo.heldOpen(now(id), tag), "the held note closed");
+		assertTrue(newestNote(id, tag).startsWith(Undo.STOPPED), newestNote(id, tag));
+		assertEquals("UNDOING", a.regions.get("rg_ha").revisions.get(0).state);
+		assertEquals(0, a.ledger.returned);
+		// a second late answer (a replay) says nothing more and writes nothing
+		int notes = now(id).log().size();
+		assertFalse(Undo.lateStop(id, ref, "x", said::add));
+		assertEquals(notes, now(id).log().size());
+		// the sweep re-asks it, once at a time; Architect carries it on
+		a.undoAnswer = Answer.APPLY;
+		VillageSweep.growths(null, now(id));
+		VillageSweep.growths(null, now(id));
+		VillageSweep.growths(null, now(id));
+		assertEquals(1, count(now(id), Kind.PROJECT_REMOVED), String.valueOf(said));
+		assertEquals(5, a.ledger.returned, "refunded once");
+		assertEquals(2, a.count("regions.undoRevision"), "asked once, re-asked once");
+		assertEquals(1, saidCount("Undone"), String.valueOf(said));
+		assertEquals(1, saidCount("part way taken up and waits"));
+	}
+
+	/** (T4R-PIN second round, crash point) A stop after the late stop's note and before the re-ask: the restart says nothing twice; the re-ask ends it once. */
+	@Test
+	void aStopAfterTheLateStopEndsOnceAfterTheRestart() throws IOException {
+		String id = nextId();
+		Settlement s = town(id, "rg_hb");
+		paid();
+		a.undoAnswer = Answer.HELD_DECIDED;
+		a.heldStops = true;
+		var ref = new Growths.Ref("rg_hb", 1);
+		Undo.growth(null, s, placing(s), ref, Map.of(), said::add, ok -> { }, () -> { });
+		boundPasses();
+		a.complete();
+		assertEquals(1, saidCount("part way taken up and waits"));
+		restart();
+		VillageSweep.REASKED.clear(); // a world stop clears it
+		assertFalse(Undo.heldOpen(now(id), Undo.growthHeldTag(ref)), "closed on disk");
+		a.undoAnswer = Answer.APPLY;
+		VillageSweep.growths(null, now(id));
+		restart();
+		VillageSweep.REASKED.clear();
+		VillageSweep.growths(null, now(id));
+		assertEquals(1, count(now(id), Kind.PROJECT_REMOVED));
+		assertEquals(5, a.ledger.returned, "refunded once");
+		assertEquals(a.ledger.paid, a.ledger.returned, "conservation");
+		assertEquals(1, saidCount("part way taken up and waits"), "the stop said once across the restart");
+		assertEquals(2, a.count("regions.undoRevision"));
+	}
+
+	/** (T4R-PIN second round) The sweep's re-ask is bounded and keyed per growth: only a held take-up waiting, not owned, under the count and gap. */
+	@Test
+	void theSweepsReAskIsBoundedAndOnlyForAHeldTakeUpThatWaits() throws IOException {
+		String id = nextId();
+		Settlement s = town(id, "rg_hc");
+		var ref = new Growths.Ref("rg_hc", 1);
+		String tag = Growths.tag("rg_hc", 1);
+		var rev = a.regions.get("rg_hc").revisions.get(0);
+		rev.state = "UNDOING";
+		rev.waiting = "stage waits";
+		java.util.function.Supplier<dev.larattalabs.architect.api.RevisionView> view = () -> ArchitectAccess.api().regions().get("rg_hc").orElseThrow().revisions().get(0);
+		long t = 10_000_000L;
+		assertFalse(VillageSweep.reaskDue(now(id), tag, ref, view.get(), false, null, t), "no held note: not Steward's held take-up");
+		Settlements.log(id, Undo.heldNote(Undo.growthHeldTag(ref), "x", SiteBusy.UNANSWERED));
+		assertTrue(VillageSweep.reaskDue(now(id), tag, ref, view.get(), false, null, t));
+		assertFalse(VillageSweep.reaskDue(now(id), tag, ref, view.get(), true, null, t), "owned (busy): never twice at once");
+		assertFalse(VillageSweep.reaskDue(now(id), tag, ref, view.get(), false, new long[] {1, t - 1000}, t), "too soon");
+		assertTrue(VillageSweep.reaskDue(now(id), tag, ref, view.get(), false, new long[] {2, t - VillageSweep.REASK_GAP_MS}, t));
+		assertFalse(VillageSweep.reaskDue(now(id), tag, ref, view.get(), false, new long[] {VillageSweep.REASKS, 0}, t), "the count spent");
+		rev.waiting = null;
+		assertFalse(VillageSweep.reaskDue(now(id), tag, ref, view.get(), false, null, t), "UNDOING without a wait is Architect's own, running");
 	}
 
 	/** (T4R-PIN fix round) A re-ask while the held undo still runs joins it (a new future, its own bound); finishing logs and refunds once. */

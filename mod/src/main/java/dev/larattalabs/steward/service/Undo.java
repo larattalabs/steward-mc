@@ -101,11 +101,21 @@ public final class Undo {
 	 * next start), each on saved state, once.
 	 */
 	static CompletableFuture<RemoveResult> asking(@org.jspecify.annotations.Nullable MinecraftServer server, java.util.function.Supplier<CompletableFuture<RemoveResult>> ask) {
-		return asking(server, ask, OTHER_TRIES, Session.current());
+		return asking(server, ask, null);
+	}
+
+	/**
+	 * As above; {@code late} (T4R-PIN second round, the final review's P1) gets Architect's answer when it comes after the bound, on the server thread and
+	 * only in the same world session, once: the caller's held path ran already, so a late answer that stopped ({@code removed:false}, or a failure)
+	 * must close what it opened. Null: dropped (logged only).
+	 */
+	static CompletableFuture<RemoveResult> asking(@org.jspecify.annotations.Nullable MinecraftServer server, java.util.function.Supplier<CompletableFuture<RemoveResult>> ask,
+		java.util.function.@org.jspecify.annotations.Nullable BiConsumer<@org.jspecify.annotations.Nullable RemoveResult, @org.jspecify.annotations.Nullable Throwable> late) {
+		return asking(server, ask, OTHER_TRIES, Session.current(), late);
 	}
 
 	private static CompletableFuture<RemoveResult> asking(@org.jspecify.annotations.Nullable MinecraftServer server, java.util.function.Supplier<CompletableFuture<RemoveResult>> ask,
-		int left, int session) {
+		int left, int session, java.util.function.@org.jspecify.annotations.Nullable BiConsumer<@org.jspecify.annotations.Nullable RemoveResult, @org.jspecify.annotations.Nullable Throwable> late) {
 		CompletableFuture<RemoveResult> out = new CompletableFuture<>();
 		CompletableFuture<RemoveResult> asked = ask.get();
 		long bound = answerBoundMs;
@@ -120,11 +130,13 @@ public final class Undo {
 				// the bound came first: this late answer is never acted on (no second log, refund line or state change); what finishes a held removal does
 				Steward.LOGGER.info("a removal answered after Steward's bound (left to RemovalFinished, the sweeps or the next start): {}",
 					err != null ? SettlementRunner.message(err) : "removed " + r.removed());
+				// (second round) handed to the caller's late path, once (this answer completes once), in this session only
+				if (late != null && Session.is(session)) ArchitectAccess.onServer(server, () -> { if (Session.is(session)) late.accept(r, err); });
 				return;
 			}
 			if (err != null && left > 1 && Session.is(session) && SiteBusy.of(err).other()) {
 				Steward.LOGGER.info("a removal is held by another change (held(other)); asked again ({} left)", left - 1);
-				later.accept(() -> ArchitectAccess.onServer(server, () -> asking(server, ask, left - 1, session).whenComplete((r2, e2) -> {
+				later.accept(() -> ArchitectAccess.onServer(server, () -> asking(server, ask, left - 1, session, late).whenComplete((r2, e2) -> {
 					if (e2 != null) out.completeExceptionally(e2);
 					else out.complete(r2);
 				})));
@@ -953,7 +965,25 @@ public final class Undo {
 			UNDOING.remove(s.id());
 			if (whenHeld != null) whenHeld.run();
 			else whenDone.accept(false);
-		});
+		}, line -> lateStop(s.id(), ref, line, say));
+		return true;
+	}
+
+	/**
+	 * (T4R-PIN second round, the final review's P1) A held growth take-up whose late answer stopped: its held note closed (a {@code STOPPED} note under
+	 * the same tag, saved first) and the stop said, once: only while the newest note under the tag is the held one, so a second late answer, a replay
+	 * or a stop after a restart says nothing more. A failed save says nothing (the next late answer or the sweep's re-ask tries again). The growth
+	 * sweep re-asks a take-up left waiting ({@code VillageSweep.reaskDue}). Server thread.
+	 */
+	static boolean lateStop(String settlementId, Growths.Ref ref, String line, Consumer<String> say) {
+		var fresh = Settlements.store().get(settlementId);
+		String tag = growthHeldTag(ref);
+		if (fresh.isEmpty() || !heldOpen(fresh.get(), tag)) return false;
+		if (!Settlements.log(settlementId, new Settlement.LogEntry(System.currentTimeMillis(), Settlement.Kind.NOTE, STOPPED + ": " + line, List.of(), tag)).ok()) {
+			Steward.LOGGER.warn("{}: the stopped take-up of {} left its held note open (tried again)", settlementId, ref.tag());
+			return false;
+		}
+		say.accept(line);
 		return true;
 	}
 

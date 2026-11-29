@@ -215,7 +215,7 @@ public final class VillageSweep {
 	private static final Map<String, List<Settlement.LogEntry>> UNSAVED = new java.util.HashMap<>();
 
 	static {
-		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(srv -> { TAKING.clear(); SWEEPING.clear(); UNSAVED.clear(); TRIED.clear(); REMOVING.clear(); HELD.clear(); HELD_REGIONS.clear(); });
+		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(srv -> { TAKING.clear(); SWEEPING.clear(); UNSAVED.clear(); TRIED.clear(); REMOVING.clear(); HELD.clear(); HELD_REGIONS.clear(); VillageSweep.REASKED.clear(); });
 	}
 
 	/** An orphan note to save again on the sweep's next pass (its save failed). */
@@ -298,6 +298,30 @@ public final class VillageSweep {
 							// server thread): a take-up that finished with no answer reaching Steward (a restart, a hold, Steward's answer bound)
 							say(server, s.id(), finishedLine(named.get()));
 						} else Steward.LOGGER.warn("{}: growth {}'s removal could not be logged; tried again", s.id(), tag);
+						continue;
+					}
+					// (T4R-PIN second round, the final review's P1) a held take-up Architect left waiting part way (UNDOING with a wait, which only a
+					// re-ask or the next start carries on): asked again, one at a time per growth (TAKING, and the settlement's busy mark), at most
+					// REASKS times a session, REASK_GAP_MS apart. The re-ask joins Architect's own operation (same target), so nothing is refunded twice;
+					// its completion is logged once (Growths.completed)
+					var ref0 = new Growths.Ref(town.get().id(), r.rid());
+					if (named.isPresent() && reaskDue(s, tag, ref0, r, SettlementRunner.busy(s.id()), REASKED.get(tag), System.currentTimeMillis())) {
+						REASKED.merge(tag, new long[] {1, System.currentTimeMillis()}, (a, b) -> new long[] {a[0] + 1, b[1]});
+						TAKING.add(tag);
+						SWEEPING.add(s.id());
+						Steward.LOGGER.info("{}: growth {} waits part way after a held take-up: asked again ({} of {})", s.id(), tag, REASKED.get(tag)[0], REASKS);
+						Undo.growth(server, s, named.get(), ref0, Map.of(), line -> {
+							// the take-up's own lines are logged; only its end is said (a re-ask that waits again says nothing more)
+							if (line.startsWith("Undone") || line.startsWith("Refunded")) say(server, s.id(), line);
+							else Steward.LOGGER.info("{}: {}", s.id(), line);
+						}, ok -> {
+							TAKING.remove(tag);
+							SWEEPING.remove(s.id());
+						}, () -> {
+							TAKING.remove(tag);
+							SWEEPING.remove(s.id());
+						});
+						return true;
 					}
 					continue;
 				}
@@ -353,6 +377,25 @@ public final class VillageSweep {
 			}
 		}
 		return false;
+	}
+
+	/** (T4R-PIN second round) How many times a session the sweep re-asks a held take-up left waiting, and how far apart. */
+	static final int REASKS = 3;
+	static final long REASK_GAP_MS = 60_000;
+	/** (T4R-PIN second round) Per growth tag: {re-asks so far, when the last was}. This session's (cleared when the world stops). */
+	static final java.util.Map<String, long[]> REASKED = new java.util.concurrent.ConcurrentHashMap<>();
+
+	/**
+	 * (T4R-PIN second round) Whether the sweep re-asks a growth's take-up now: its revision UNDOING with a wait ({@code RemovalStops.growthWaits}), a held
+	 * note under its tag ({@code undo:<tag>}: only a take-up Steward's bound or Architect's hold left), not logged complete, nothing of Steward's
+	 * running for the settlement, under {@link #REASKS} re-asks this session and {@link #REASK_GAP_MS} since the last. Pure over its reads.
+	 */
+	static boolean reaskDue(Settlement s, String tag, Growths.Ref ref, dev.larattalabs.architect.api.RevisionView r, boolean owned, long @org.jspecify.annotations.Nullable [] asked,
+		long now) {
+		if (owned || !RemovalStops.growthWaits(r) || Growths.completed(s, tag)) return false;
+		if (asked != null && (asked[0] >= REASKS || now - asked[1] < REASK_GAP_MS)) return false;
+		String held = Undo.growthHeldTag(ref);
+		return s.log().stream().anyMatch(e -> e.kind() == Settlement.Kind.NOTE && held.equals(e.siteGroup()));
 	}
 
 	/** (T4R-PIN fix round) Where the sweep's lines go in a test (null: the world's voice). */

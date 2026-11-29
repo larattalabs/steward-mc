@@ -347,6 +347,23 @@ public final class Growths {
 		return ext != null && ext.has(key) && ext.get(key).isJsonPrimitive() ? ext.get(key).getAsString() : null;
 	}
 
+	/**
+	 * (T4R-PIN second round) A late answer's stop in the steward's words, or null when there is none to say: it took the growth up (or reads taken up
+	 * now), or it is still held. Waiting part way: what it waits for; else refused (a storage hall's own words when its cargo refused it). Never
+	 * Architect's text. Server thread.
+	 */
+	static @Nullable String lateStopLine(MinecraftServer server, String owner, Ref ref, dev.larattalabs.architect.api.@Nullable RemoveResult r, @Nullable Throwable err) {
+		if (err == null && r != null && r.removed()) return null;
+		if (SiteBusy.of(err).decided() || SettlementRunner.worldStopped(err)) return null;
+		var regions = ArchitectAccess.api().regions();
+		if (decide(regions.get(ref.region()), ref.rid()).step() == Step.GONE) return null;
+		var after = regions.get(ref.region()).flatMap(v -> v.revisions().stream().filter(x -> x.rid() == ref.rid()).findFirst()).orElse(null);
+		if (RemovalStops.growthWaits(after)) return RemovalStops.growthWaiting(RemovalStops.revisionCause(after));
+		String why = err != null ? SettlementRunner.message(err) : r == null ? "" : "blocked by " + String.join(", ", r.blockers());
+		String held = why != null && HallCargo.cargoRefusal(why) ? HallCargo.words(server, owner, ref.region(), why) : null;
+		return refusedLine(held, err != null);
+	}
+
 	/** Whether a revision state is ended (the revision's outcome is known). */
 	public static boolean ended(@Nullable String state) {
 		if (state == null) return false;
@@ -387,6 +404,16 @@ public final class Growths {
 	 */
 	public static void undo(MinecraftServer server, String owner, Ref ref, Consumer<String> say, Consumer<@Nullable Boolean> done,
 		Consumer<dev.larattalabs.architect.api.RemoveResult> result, @Nullable Consumer<SiteBusy.Held> onHeld) {
+		undo(server, owner, ref, say, done, result, onHeld, null);
+	}
+
+	/**
+	 * As above; {@code onLateStop} (T4R-PIN second round, the final review's P1) gets the steward's words for a take-up Steward's bound took as under way
+	 * ({@code onHeld} ran) whose late answer from Architect then stopped: waiting part way (Architect saved its wait: a re-ask or the next start carries
+	 * it on) or refused. Never Architect's text. Nothing for a late answer that took it up (the growth sweep logs it), or that is still held.
+	 */
+	public static void undo(MinecraftServer server, String owner, Ref ref, Consumer<String> say, Consumer<@Nullable Boolean> done,
+		Consumer<dev.larattalabs.architect.api.RemoveResult> result, @Nullable Consumer<SiteBusy.Held> onHeld, @Nullable Consumer<String> onLateStop) {
 		var regions = ArchitectAccess.api().regions();
 		Decision d = decide(regions.get(ref.region()), ref.rid(), ArchitectAccess.api().sites(server));
 		switch (d.step()) {
@@ -422,7 +449,13 @@ public final class Growths {
 		}
 		int session = Session.current();
 		Steward.LOGGER.info("undo growth {} of {}: undoRevision to {}", ref.tag(), owner, d.toPosition());
-		Undo.asking(server, () -> regions.undoRevision(ref.region(), d.toPosition(), owner)).whenComplete((r, err) -> ArchitectAccess.onServer(server, () -> {
+		Undo.asking(server, () -> regions.undoRevision(ref.region(), d.toPosition(), owner), (lr, lerr) -> {
+			String line = lateStopLine(server, owner, ref, lr, lerr);
+			if (line == null) return;
+			Steward.LOGGER.info("undo growth {} of {} stopped after Steward's bound: {}", ref.tag(), owner, lerr != null ? SettlementRunner.message(lerr)
+				: lr == null ? "no answer" : String.join(", ", lr.blockers()));
+			if (onLateStop != null) onLateStop.accept(line);
+		}).whenComplete((r, err) -> ArchitectAccess.onServer(server, () -> {
 			if (!Session.is(session) || SettlementRunner.worldStopped(err)) { done.accept(null); return; }
 			// (T4S-PRE) decided and held: under way, carrying on by itself; nothing refused, nothing to ask again
 			var hold = SiteBusy.of(err);

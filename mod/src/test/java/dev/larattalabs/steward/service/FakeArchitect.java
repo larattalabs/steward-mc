@@ -656,13 +656,29 @@ final class FakeArchitect {
 			r.busy = "undoing to " + toPosition;
 			suffix.forEach(v -> v.state = "UNDOING");
 			var f = new CompletableFuture<RemoveResult>();
-			held.add(() -> { apply.run(); joinedHold = null; f.complete(new RemoveResult(true, List.of(), Map.of())); });
+			held.add(() -> {
+				joinedHold = null;
+				// (T4R-PIN second round) a later stage refused once the hold resolved: Architect saves the wait (Revisions ~1799-1812), the region idle,
+				// the suffix UNDOING with its wait (a same-target call or the next start carries it on), the call answered not removed
+				if (heldStops) {
+					heldStops = false;
+					r.busy = null;
+					suffix.forEach(v -> { v.waiting = undoWaits != null ? undoWaits : "stage rv:lots waits: SENTINEL-RAW chunk 3,-4"; v.removalStopCause = undoWaitCause; });
+					f.complete(new RemoveResult(false, List.of(blocker), Map.of()));
+					return;
+				}
+				apply.run();
+				f.complete(new RemoveResult(true, List.of(), Map.of()));
+			});
 			joinedHold = f;
 			return f;
 		}
 		if (undoAnswer == Answer.BLOCKED && undoWaits != null) suffix.forEach(v -> { v.state = "UNDOING"; v.waiting = undoWaits; v.removalStopCause = undoWaitCause; });
 		return answer(undoAnswer, apply);
 	}
+
+	/** (T4R-PIN second round) The next held revision undo stops (waits part way) when it completes, instead of taking the suffix up. */
+	boolean heldStops;
 
 	/** The future of an undo in flight (HOLD), which a same-target call joins. */
 	private CompletableFuture<RemoveResult> joinedHold;
