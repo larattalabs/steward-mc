@@ -863,7 +863,10 @@ async function sortState(h) {
   const r = await containersIn(h.boxArr);
   const by = new Map(r.containers.map((c) => [c.at.join(','), Object.fromEntries((c.slots ?? []).reduce((acc, [, k, n]) => { acc.set(k, (acc.get(k) ?? 0) + n); return acc; }, new Map()))]));
   const at = (c) => by.get(c.join(',')) ?? {};
-  return { input: at(h.input), overflow: at(h.overflow), line: h.sort.map((c) => at(c.line)), F: h.sort.map((c) => at(c.F)), D: h.sort.map((c) => at(c.D)), chest: h.sort.map((c) => at(c.chest)), bulk: h.pairs.flat().map(at), unloaded: r.unloaded };
+  // (T4R-PIN second round) the holders the hall should have that the read didn't find (an unloaded or broken cell reads as nothing, not as empty)
+  const want = [h.input, h.overflow, ...h.sort.flatMap((c) => [c.line, c.F, c.D, c.chest]), ...h.pairs.flat()].filter(Boolean);
+  const missing = want.filter((c) => !by.has(c.join(','))).map((c) => c.join(','));
+  return { input: at(h.input), overflow: at(h.overflow), line: h.sort.map((c) => at(c.line)), F: h.sort.map((c) => at(c.F)), D: h.sort.map((c) => at(c.D)), chest: h.sort.map((c) => at(c.chest)), bulk: h.pairs.flat().map(at), unloaded: r.unloaded, missing, expected: want.length };
 }
 const sumAll = (s) => [s.input, s.overflow, ...s.line, ...s.F, ...s.D, ...s.chest, ...(s.bulk ?? [])].reduce((a, m) => plus(a, m), {});
 /** Every D settled: empty, or holding one of its own filter item (the last one through, waiting for the next). */
@@ -1822,8 +1825,10 @@ async function sortCrash() {
       const s1 = hallH ? await sortState(hallH).catch(() => null) : null;
       // (T4R-PIN fix round, P2) the expected abort (answered, not removed, the hook's blockers) and the containers as before, item for item; a
       // timeout, a transport failure or a null read FAILs
-      const abort = fkc0Abort(u, s0 ? sumAll(s0) : null, s1 ? sumAll(s1) : null, totalOf);
-      check(abort.ok, `9 FKC0: the hook aborted the removal and its containers are restored (${abort.why}; ${refusal(u)})`, { u, before: s0 ? sumAll(s0) : null, after: s1 ? sumAll(s1) : null });
+      // (second round, P2) every expected holder seen and nothing unloaded, in both reads: two empty reads of unloaded cells prove nothing
+      const seen = (st) => (st ? { items: sumAll(st), unloaded: st.unloaded, missing: st.missing, expected: st.expected } : null);
+      const abort = fkc0Abort(u, seen(s0), seen(s1), totalOf);
+      check(abort.ok, `9 FKC0: the hook aborted the removal and its containers are restored (${abort.why}; ${refusal(u)})`, { u, before: seen(s0), after: seen(s1) });
       // (T4S-PRE, T4 change 3) a txn removal aborted after its custody take is compensated before it retires: nothing left in the custody view
       if (t4) {
         const LF = (await pile()).ledger;

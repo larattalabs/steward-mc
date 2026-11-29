@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { regionUntilBy, readSince } from './lib/region-wait.mjs';
+import { regionUntilBy, readSince, logCursor, readFrom } from './lib/region-wait.mjs';
 import { graceBeforeQuit, readPending } from './lib/quit-grace.mjs';
 import { rareFeedDue } from './lib/rare-feed.mjs';
 import { orderUnits, simulateQueue, unitQueue, unitBoundS, laneSession, queueFailRows } from './lib/e2e-queue.mjs';
@@ -5638,7 +5638,9 @@ async function suppliedGrowthFlow(mode = null) {
       await sleep(5000);
     };
     /** (T4R-PIN fix round, P2) Where the game log stood at the last relaunch after a kill point: the window a restarted operation is judged in. */
-    let relaunchAt = 0;
+    let relaunchAt = { ino: null, at: 0 };
+    // (second round, P2) read from the relaunch's own cursor: a new latest.log read whole however long it grew
+    const sinceRelaunch = () => readFrom(LOG, relaunchAt);
     /** Arms Architect's kill point, runs {@code act}, waits for the JVM to halt and starts the client again (the world as the halt left it). */
     const killed = async (point, act) => {
       feeding = false;
@@ -5659,7 +5661,7 @@ async function suppliedGrowthFlow(mode = null) {
       dev = null;
       await sleep(4000);
       // (T4R-PIN fix round, P2) the relaunch's own log (latest.log starts again: readSince then reads it whole)
-      relaunchAt = logSize();
+      relaunchAt = logCursor(LOG);
       launch();
       await connect();
       await cmd('/architect survival on');
@@ -5686,7 +5688,7 @@ async function suppliedGrowthFlow(mode = null) {
       await read();
       const dec = afterDecision(states);
       if (dec.ok) ok(`${lbl} T4 alias after the decision`, dec.why); else fail(`${lbl} T4 alias after the decision`, dec.why);
-      const words = heldWords(logSince(relaunchAt), expect, id);
+      const words = heldWords(sinceRelaunch(), expect, id);
       if (words.ok) ok(`${lbl} T4 words`, words.why); else fail(`${lbl} T4 words`, words.why);
       return done;
     };
@@ -5809,7 +5811,7 @@ async function suppliedGrowthFlow(mode = null) {
         else {
           dev = null;
           await sleep(4000);
-          relaunchAt = logSize();
+          relaunchAt = logCursor(LOG);
           launch();
           await connect();
           await cmd('/architect survival on');
@@ -5819,11 +5821,11 @@ async function suppliedGrowthFlow(mode = null) {
           // bounded: 10 min for Architect to finish and the sweep (every 10 s) to log it
           const done = await until(() => completion(g.tag), 600);
           if (!kept) fail(`${lbl} restart`, `after the restart: held note ${!!heldNote()}, logged ${!!completion(g.tag)} (before the pause was lifted)`);
-          if (!done) fail(lbl, `no completion 10 min after the pause was lifted; ${chatTail(relaunchAt)}`);
+          if (!done) fail(lbl, `no completion 10 min after the pause was lifted; ${sinceRelaunch().split('\n').filter((l) => /CHAT/.test(l)).slice(-3).join(' | ')}`);
           else {
-            await judge(lbl, g.tag, g.spStart, spB, g.siteIds, relaunchAt);
-            const words = heldWords(logSince(relaunchAt), [/Undone: "[^"]*" finished by itself/], id);
-            const finishedN = saidLines(logSince(relaunchAt), id).filter((l) => /finished by itself/.test(l)).length;
+            await judge(lbl, g.tag, g.spStart, spB, g.siteIds, 0);
+            const words = heldWords(sinceRelaunch(), [/Undone: "[^"]*" finished by itself/], id);
+            const finishedN = saidLines(sinceRelaunch(), id).filter((l) => /finished by itself/.test(l)).length;
             if (words.ok && finishedN === 1) ok(`${lbl} words`, `${words.why}; said once`);
             else fail(`${lbl} words`, `${words.why}; "finished by itself" said ${finishedN}x`);
           }

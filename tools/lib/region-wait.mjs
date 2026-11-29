@@ -39,3 +39,20 @@ export function readSince(file, from) {
   try { buf = fs.readFileSync(file); } catch { return ''; }
   return (buf.length < from ? buf : buf.subarray(from)).toString('utf8');
 }
+
+/**
+ * (T4R-PIN second round, the final review's P2) A cursor into a log that survives its rollover: the file's identity (inode) and its length when taken.
+ * A relaunch writes a new latest.log, which can grow past the old length before it is read: `readFrom` then reads the new file whole, never from
+ * the old length (which skipped its start). No file: a cursor that reads any later file whole.
+ */
+export function logCursor(file) {
+  try { const st = fs.statSync(file); return { ino: st.ino, at: st.size }; } catch { return { ino: null, at: 0 }; }
+}
+
+/** The log after `cursor` (logCursor's): the same file from its length on, or a newer file (another inode, or shorter) whole. No file: ''. */
+export function readFrom(file, cursor) {
+  let st;
+  try { st = fs.statSync(file); } catch { return ''; }
+  if (!cursor || cursor.ino == null || st.ino !== cursor.ino) return readSince(file, 0);
+  return readSince(file, cursor.at ?? 0);
+}

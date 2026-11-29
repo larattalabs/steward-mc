@@ -111,19 +111,27 @@ export function custodyAtHalt(savedLedger, txn, total, devCustody = null) {
 
 /**
  * (T4R-PIN fix round, batch-100 P2) FKC0's abort, judged on Architect's answer and the world: the undo answered (no transport error, no timeout),
- * not removed, its blockers naming the failAfterCustody hook; the hall's containers read before arming and after the abort, both read (a null read
- * FAILs), and the same, item for item (the custody given back). -> { ok, why }.
+ * not removed, its blockers naming the failAfterCustody hook; the hall's containers read before arming and after the abort, both read, and the same,
+ * item for item (the custody given back). (Second round, the final review's P2) Each read is `{items, unloaded, missing, expected}`: every holder
+ * the hall should have was seen (`missing` empty, `expected` > 0) and no cell was unloaded, so two empty reads of cells not loaded never pass.
+ * -> { ok, why }.
  */
 export function fkc0Abort(u, before, after, total) {
   if (!u || u.error) return { ok: false, why: `the undo got no answer (${String(u?.error ?? 'none').slice(0, 120)}): a timeout or transport failure is not the abort` };
   if (u.removed !== false) return { ok: false, why: `answered removed ${u.removed}: not the aborted removal` };
   const blockers = (u.blockers ?? []).join('; ');
   if (!/failAfterCustody/.test(blockers)) return { ok: false, why: `not the hook's abort (blockers: ${blockers.slice(0, 160) || 'none'})` };
-  if (before == null || after == null) return { ok: false, why: `the containers were not read (${before == null ? 'before' : 'after'}): nothing proves them restored` };
-  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
-  const off = [...keys].filter((k) => (before[k] ?? 0) !== (after[k] ?? 0));
-  if (off.length) return { ok: false, why: `the containers changed: ${off.slice(0, 4).map((k) => `${k} ${before[k] ?? 0} > ${after[k] ?? 0}`).join(', ')}` };
-  return { ok: true, why: `aborted by the hook; the containers as before (${total(before)} items)` };
+  for (const [name, r] of [['before', before], ['after', after]]) {
+    if (r == null || r.items == null) return { ok: false, why: `the containers were not read (${name}): nothing proves them restored` };
+    if (!(r.expected > 0)) return { ok: false, why: `no holder expected in the read ${name}: nothing to compare` };
+    if (Number(r.unloaded ?? 0) > 0 || (Array.isArray(r.unloaded) && r.unloaded.length)) return { ok: false, why: `${name}: ${Array.isArray(r.unloaded) ? r.unloaded.length : r.unloaded} cell(s) unloaded` };
+    if ((r.missing ?? []).length) return { ok: false, why: `${name}: ${r.missing.length} of ${r.expected} holders not seen (${r.missing.slice(0, 3).join('; ')})` };
+  }
+  const b = before.items, a = after.items;
+  const keys = new Set([...Object.keys(b), ...Object.keys(a)]);
+  const off = [...keys].filter((k) => (b[k] ?? 0) !== (a[k] ?? 0));
+  if (off.length) return { ok: false, why: `the containers changed: ${off.slice(0, 4).map((k) => `${k} ${b[k] ?? 0} > ${a[k] ?? 0}`).join(', ')}` };
+  return { ok: true, why: `aborted by the hook; all ${before.expected} holders seen, none unloaded, as before (${total(b)} items)` };
 }
 
 /**

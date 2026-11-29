@@ -117,18 +117,30 @@ test('FKC1 custody on disk: the saved ledger, with T4 or without; missing eviden
 
 test('(T4R-PIN fix round, P2) FKC0: the expected abort and the containers restored; a timeout or a null read FAILs', () => {
   const hook = { removed: false, blockers: ['the removal of group g1 was not started: TEST: dev.removal.failAfterCustody'] };
-  const box = { 'minecraft:bone': 41, 'minecraft:flint': 41 };
-  assert.equal(fkc0Abort(hook, box, { ...box }, total).ok, true);
+  const items = { 'minecraft:bone': 41, 'minecraft:flint': 41 };
+  const rd = (it, more = {}) => ({ items: it, unloaded: 0, missing: [], expected: 20, ...more });
+  assert.equal(fkc0Abort(hook, rd(items), rd({ ...items }), total).ok, true);
   // the batch-100 review: a rejected or timed-out call passed because removed !== true
-  assert.equal(fkc0Abort({ error: 'Error: timeout after 600000 ms' }, box, box, total).ok, false);
-  assert.equal(fkc0Abort(null, box, box, total).ok, false);
-  assert.equal(fkc0Abort({}, box, box, total).ok, false, 'no removed field is not the abort');
-  assert.equal(fkc0Abort({ removed: true }, box, box, total).ok, false);
-  assert.equal(fkc0Abort({ removed: false, blockers: ['blocked by a player'] }, box, box, total).ok, false, 'another stop is not the hook\'s abort');
-  assert.equal(fkc0Abort(hook, box, null, total).ok, false, 'a null read after');
-  assert.equal(fkc0Abort(hook, null, box, total).ok, false, 'a null read before');
-  assert.equal(fkc0Abort(hook, box, { 'minecraft:bone': 41 }, total).ok, false, 'a kind missing');
-  assert.equal(fkc0Abort(hook, box, { ...box, 'minecraft:bone': 40 }, total).ok, false, 'one short');
+  assert.equal(fkc0Abort({ error: 'Error: timeout after 600000 ms' }, rd(items), rd(items), total).ok, false);
+  assert.equal(fkc0Abort(null, rd(items), rd(items), total).ok, false);
+  assert.equal(fkc0Abort({}, rd(items), rd(items), total).ok, false, 'no removed field is not the abort');
+  assert.equal(fkc0Abort({ removed: true }, rd(items), rd(items), total).ok, false);
+  assert.equal(fkc0Abort({ removed: false, blockers: ['blocked by a player'] }, rd(items), rd(items), total).ok, false, 'another stop is not the hook\'s abort');
+  assert.equal(fkc0Abort(hook, rd(items), null, total).ok, false, 'a null read after');
+  assert.equal(fkc0Abort(hook, null, rd(items), total).ok, false, 'a null read before');
+  assert.equal(fkc0Abort(hook, rd(items), rd({ 'minecraft:bone': 41 }), total).ok, false, 'a kind missing');
+  assert.equal(fkc0Abort(hook, rd(items), rd({ ...items, 'minecraft:bone': 40 }), total).ok, false, 'one short');
+});
+
+test('(T4R-PIN second round, P2) FKC0: two empty reads of unloaded or unseen holders never pass', () => {
+  const hook = { removed: false, blockers: ['TEST: dev.removal.failAfterCustody'] };
+  // the final review's reproduction: two empty snapshots with 100 unloaded cells passed "as before (0 items)"
+  const empty = { items: {}, unloaded: 100, missing: [], expected: 20 };
+  assert.equal(fkc0Abort(hook, empty, { ...empty }, total).ok, false);
+  const unseen = { items: {}, unloaded: 0, missing: ['1,64,2', '1,64,3'], expected: 20 };
+  assert.equal(fkc0Abort(hook, unseen, { ...unseen }, total).ok, false);
+  assert.equal(fkc0Abort(hook, { items: {}, unloaded: 0, missing: [], expected: 0 }, { items: {}, unloaded: 0, missing: [], expected: 0 }, total).ok, false, 'nothing expected');
+  assert.equal(fkc0Abort(hook, { items: {}, unloaded: 0, missing: [], expected: 20 }, { items: {}, unloaded: 0, missing: [], expected: 20 }, total).ok, true, 'all seen, truly empty');
 });
 
 test('after a removal retires the custody dev view is empty', () => {
