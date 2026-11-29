@@ -218,3 +218,21 @@ every 60 s, 10 times, then said once (`SettlementRunner.heldStep`). The undo hel
   - **P2, the restart log offset can hide words.** `relaunchAt` keeps the old `latest.log` length, so once the new log grows past it,
     `readSince` skips its start. The relaunch needs its own cursor: 0 on the new file, or detect the rollover.
   - FKC1 is resolved.
+
+### Second round (Noah: "A: one more small round"): WIP, stopped on Noah's word, 2026-11-28
+- **Fixed in code, with unit tests, not yet run in game:**
+  - **P1, late stops** (a7764ecf). An answer after the bound now goes to the caller's late path, once, in the same session. A late
+    `removed:false` is said in Steward's words, and the held note is closed (a STOPPED note, saved first) only while it is the newest.
+  - **The sweep's re-ask.** The growth sweep re-asks a held take-up that reads UNDOING with a wait (`reaskDue`): keyed per growth, at
+    most 3 a session, 60 s apart. It joins Architect's operation, so the refund and the completion each happen once. A crash point
+    covers it (restart after the late stop: one removal, one refund, conservation).
+  - **P2s** (e5c187e4). FKC0 needs every holder seen and none unloaded. The relaunch log reads from its own cursor
+    (`logCursor`/`readFrom`, by inode).
+- **Red-again:**
+  - Late hook off: 2 rows red. Re-ask off: 2 red. Once-guard off: 1 red.
+  - FKC0 seen-check off: 1 red. Cursor's inode check off: 1 red.
+- **Units:** Java 1010/1010, npm 337/337.
+- **Not done:**
+  - the `--only supplied-growth` rerun (started, then stopped by the manager);
+  - the hall's `sort-crash --version 2` (FKC0 changed);
+  - the GPT pass on this round.
