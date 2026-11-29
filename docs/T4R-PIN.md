@@ -207,3 +207,14 @@ every 60 s, 10 times, then said once (`SettlementRunner.heldStep`). The undo hel
     before (180 items), no custody.
   - `survival --version 2`: 26 ok.
 - **Units:** Java 1007/1007, npm 335/335.
+- **Final GPT pass** (`logs/gpt-fix.log`): **NOT SAFE**. Under rule 4 there are no more rounds; this goes to Noah via the parent.
+  - **P1, late failures can strand a revision undo.** After the bound, Steward drops every late answer, `removed:false` included. If a
+    later stage then refuses, Architect 0.91.0 saves `waiting` (Revisions ~1799-1812), which needs a re-ask or a restart. The growth
+    sweep completes only UNDONE revisions, so the town can stay UNDOING after "Nothing more to do". The premise matches the 0.91.0 driver
+    as read; there is no test yet. A likely fix: on a late `removed:false`, close the held note and say the stop (or have the sweep
+    re-ask a held growth whose revision reads UNDOING with a wait).
+  - **P2, FKC0 accepts missing container evidence.** `sortState` maps an unloaded holder to `{}`, so two empty snapshots pass. Require
+    `unloaded` empty and the expected holders seen.
+  - **P2, the restart log offset can hide words.** `relaunchAt` keeps the old `latest.log` length, so once the new log grows past it,
+    `readSince` skips its start. The relaunch needs its own cursor: 0 on the new file, or detect the rollover.
+  - FKC1 is resolved.
